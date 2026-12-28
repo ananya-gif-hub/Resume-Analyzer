@@ -1,31 +1,61 @@
-
 import streamlit as st
-from utils import extract_text_from_pdf,extract_skills,calculate_match_score,missing_skills,ai_suggestions
+from demo_utils import MAX_TEXT_CHARS, MAX_PDF_BYTES, extract_pdf_text, review
 
-st.set_page_config(page_title="AI Resume Analyzer",layout="wide")
-st.title("AI Resume Analyzer")
-uploaded_file = st.file_uploader("Upload Resume PDF",type=["pdf"])
-job_description = st.text_area("Paste Job Description")
+SAMPLE_RESUME = """Student developer with Python, JavaScript and React projects.
+Built a Streamlit dashboard for data analysis using SQL.
+Used Git and GitHub to manage coursework and project code."""
+SAMPLE_JOB = """Junior developer: Python, SQL, React, JavaScript and Git.
+Familiarity with Docker and AWS is useful. Build web applications and document projects."""
 
-if st.button("Analyze"):
+st.set_page_config(page_title="Resume Analyzer", page_icon="📄", layout="wide")
+st.title("Resume Analyzer")
+st.caption("Portfolio demo · TF-IDF text similarity and rule-based skill matching")
+st.info("Use fictional or redacted content only. Uploaded documents and pasted text are sent to the hosting service for processing. This app does not intentionally save or share them with an external AI model. Not a hiring decision or ATS predictor.")
 
-    if uploaded_file and job_description:
-        resume_text = extract_text_from_pdf(uploaded_file)
-        resume_skills = extract_skills(resume_text)
-        jd_skills = extract_skills(job_description)
-        score = calculate_match_score(resume_text,job_description)
-        missing = missing_skills(resume_skills,jd_skills)
-        
-        st.subheader("Match Score")
-        st.metric("Compatibility", f"{score:.1f}%")
-        st.subheader("Resume Skills")
-        st.write(resume_skills)
-        st.subheader("Job Skills")
-        st.write(jd_skills)
-        st.subheader("Missing Skills")
-        st.write(missing)
+mode = st.radio("Input method", ["Fictional sample", "Paste redacted text", "Upload redacted PDF"], horizontal=True)
+resume = ""
+uploaded = None
+job = ""
+if mode == "Fictional sample":
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Sample resume")
+        st.code(SAMPLE_RESUME, language=None)
+    with right:
+        st.subheader("Sample job description")
+        st.code(SAMPLE_JOB, language=None)
+    resume, job = SAMPLE_RESUME, SAMPLE_JOB
+else:
+    acknowledged = st.checkbox("I will use only fictional or redacted information.")
+    if acknowledged:
+        if mode == "Paste redacted text":
+            resume = st.text_area("Redacted resume text", max_chars=MAX_TEXT_CHARS, height=180)
+        else:
+            uploaded = st.file_uploader("Redacted text-based resume PDF (max 2 MB, 6 pages)", type=["pdf"])
+        job = st.text_area("Job description (no personal information)", max_chars=MAX_TEXT_CHARS, height=180)
+    else:
+        st.stop()
 
-        with st.spinner("Generating AI feedback..."):
-            feedback = ai_suggestions(resume_text, job_description)
-            st.subheader("AI Suggestions")
-            st.write(feedback)
+if st.button("Analyze", type="primary"):
+    try:
+        if mode == "Upload redacted PDF":
+            if not uploaded:
+                raise ValueError("Choose a redacted PDF first.")
+            if uploaded.size > MAX_PDF_BYTES:
+                raise ValueError("Use a PDF no larger than 2 MB.")
+            resume = extract_pdf_text(uploaded.getvalue())
+        result = review(resume, job)
+    except ValueError as exc:
+        st.warning(str(exc))
+    else:
+        a, b = st.columns(2)
+        a.metric("Text similarity", f"{result['text_similarity']:.1f}%")
+        coverage = result["skill_coverage"]
+        b.metric("Recognized job skills covered", "N/A" if coverage is None else f"{coverage:.1f}%")
+        st.caption("Text similarity measures vocabulary overlap. Skill coverage is limited to the app's skill list; neither is a hiring score.")
+        for heading, key in [("Resume skills", "resume_skills"), ("Job skills", "job_skills"), ("Matching skills", "matched"), ("Skills not detected", "missing")]:
+            st.subheader(heading)
+            st.write(", ".join(result[key]) or "None detected.")
+        st.subheader("Self-review suggestions")
+        for suggestion in result["suggestions"]:
+            st.write("- " + suggestion)
